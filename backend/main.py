@@ -1,5 +1,7 @@
 import os
+import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -7,12 +9,17 @@ import firebase_admin
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from fast_plate_ocr import LicensePlateRecognizer
 from firebase_admin import credentials, firestore
 from inference_sdk import InferenceHTTPClient
 
 
-CREDENTIALS_PATH = os.getenv("FIREBASE_CREDENTIALS_PATH", "serviceAccountKey.json")
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+FRONTEND_DIR = BASE_DIR / "frontend" / "public"
+CREDENTIALS_PATH = os.getenv(
+    "FIREBASE_CREDENTIALS_PATH", str(BASE_DIR / "backend" / "serviceAccountKey.json")
+)
 ROBOFLOW_API_KEY = os.getenv("ROBOFLOW_API_KEY", "4cbqFp6yIAQUGgtXQSTd")
 ROBOFLOW_MODEL_ID = os.getenv("ROBOFLOW_MODEL_ID", "peru-license-plate/3")
 OCR_MODEL_ID = os.getenv("OCR_MODEL_ID", "cct-s-v2-global-model")
@@ -140,7 +147,8 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/detectar")
+@app.post("/api/detectar")
+@app.post("/detectar", include_in_schema=False)
 async def detectar(
     imagen: UploadFile = File(...),
     latitud: float | None = Form(default=None),
@@ -193,10 +201,21 @@ async def detectar(
     return {
         "total": len(detections),
         "detecciones": detections,
+        # Permite al cliente confirmar que se persistio la ubicacion elegida.
+        "ubicacion": ubicacion,
+        "latitud": latitud,
+        "longitud": longitud,
     }
+
+
+if not FRONTEND_DIR.is_dir():
+    raise RuntimeError(f"No se encontro el frontend en {FRONTEND_DIR}.")
+
+# La interfaz y la API comparten origen en localhost.
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(app, host="127.0.0.1", port=8000)
